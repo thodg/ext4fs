@@ -19,6 +19,8 @@
 #include <crc32c.h>
 #include <uuid.h>
 
+#include "configure.h"
+
 static int    g_test_argc = 0;
 static char **g_test_argv = NULL;
 
@@ -186,7 +188,8 @@ static const uint8_t g_test_sb_data[1024] = {
     int64_t i_test = (test);                                            \
     int64_t i_expected = (expected);                                    \
     if (! ((i_test) == (i_expected))) {                                 \
-      fprintf(stderr, "KO: expected %s == %ld, got %ld instead\n",      \
+      fprintf(stderr, "KO: expected %s == " CONFIGURE_FMT_INT64         \
+              ", got " CONFIGURE_FMT_INT64 " instead\n",                \
               # test, i_expected, i_test);                              \
       g_test_ko++;                                                      \
       g_test_total++;                                                   \

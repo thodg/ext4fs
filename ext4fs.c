@@ -528,7 +528,8 @@ ext4fs_inode_256_read
   inode_offset = inode_table_block * block_size +
     inode_index * inode_size;
   if (lseek(fd, inode_offset, SEEK_SET) < 0) {
-    warn("ext4fs_inode_256_read: lseek %lu", inode_offset);
+    warn("ext4fs_inode_256_read: lseek " CONFIGURE_FMT_UINT64,
+         inode_offset);
     return NULL;
   }
   if (sizeof(struct ext4fs_inode_256) != inode_size) {
@@ -1461,6 +1462,20 @@ int ext4fs_size (const char *dev, int fd, uint64_t *dest)
 {
   assert(dev);
   assert(dest);
+  off_t offset;
+  struct stat sb = {0};
+  if (fstat(fd, &sb)) {
+    warn("%s: fstat", dev);
+    return -1;
+  }
+  if (S_ISREG(sb.st_mode)) {
+    if ((offset = lseek(fd, 0, SEEK_END)) == -1) {
+      warn("%s: lseek SEEK_END", dev);
+      return -1;
+    }
+    *dest = offset;
+    return 0;
+  }
 #if defined(OpenBSD)
   const char *dev_last;
   struct disklabel dl;
@@ -1490,25 +1505,11 @@ int ext4fs_size (const char *dev, int fd, uint64_t *dest)
   }
   *dest = DL_GETPSIZE(part) / sector_size * sector_size;
 #else
-  off_t offset;
-  struct stat sb = {0};
-  if (fstat(fd, &sb)) {
-    warn("%s: fstat", dev);
-    return -1;
-  }
   if (S_ISBLK(sb.st_mode)) {
     if (ioctl(fd, BLKGETSIZE64, dest) < 0) {
       warn("%s: ioctl BLKGETSIZE64", dev);
       return -1;
     }
-    return 0;
-  }
-  if (S_ISREG(sb.st_mode)) {
-    if ((offset = lseek(fd, 0, SEEK_END)) == -1) {
-      warn("%s: lseek SEEK_END", dev);
-      return -1;
-    }
-    *dest = offset;
     return 0;
   }
 #endif
