@@ -1477,33 +1477,36 @@ int ext4fs_size (const char *dev, int fd, uint64_t *dest)
     return 0;
   }
 #if defined(OpenBSD)
-  const char *dev_last;
-  struct disklabel dl;
-  struct partition *part;
-  int32_t sector_size;
-  if (! dev || ! dev[0]) {
-    fprintf(stderr, "ext4fs_size: invalid dev\n");
-    return -1;
+  if (S_ISBLK(sb.st_mode)) {
+    const char *dev_last;
+    struct disklabel dl;
+    struct partition *part;
+    int32_t sector_size;
+    if (! dev || ! dev[0]) {
+      fprintf(stderr, "ext4fs_size: invalid dev\n");
+      return -1;
+    }
+    if (! ext4fs_disklabel_get(&dl, fd))
+      return -1;
+    dev_last = dev + strlen(dev) - 1;
+    if ('0' <= *dev_last && *dev_last <= '9')
+      part = &dl.d_partitions[0];
+    else if (*dev_last < 'a' || *dev_last > 'p') {
+      fprintf(stderr, "ext4fs_size: %s: invalid partition letter", dev);
+      return -1;
+    }
+    else
+      part = &dl.d_partitions[*dev_last - 'a'];
+    if (DL_GETPSIZE(part) == 0)
+      fprintf(stderr, "ext4fs_size: %s: partition is unavailable", dev);
+    sector_size = dl.d_secsize;
+    if (sector_size <= 0) {
+      fprintf(stderr, "ext4fs_size: %s: no sector size in disklabel", dev);
+      return -1;
+    }
+    *dest = DL_GETPSIZE(part) / sector_size * sector_size;
+    return 0;
   }
-  if (! ext4fs_disklabel_get(&dl, fd))
-    return -1;
-  dev_last = dev + strlen(dev) - 1;
-  if ('0' <= *dev_last && *dev_last <= '9')
-    part = &dl.d_partitions[0];
-  else if (*dev_last < 'a' || *dev_last > 'p') {
-    fprintf(stderr, "ext4fs_size: %s: invalid partition letter", dev);
-    return -1;
-  }
-  else
-    part = &dl.d_partitions[*dev_last - 'a'];
-  if (DL_GETPSIZE(part) == 0)
-    fprintf(stderr, "ext4fs_size: %s: partition is unavailable", dev);
-  sector_size = dl.d_secsize;
-  if (sector_size <= 0) {
-    fprintf(stderr, "ext4fs_size: %s: no sector size in disklabel", dev);
-    return -1;
-  }
-  *dest = DL_GETPSIZE(part) / sector_size * sector_size;
 #else
   if (S_ISBLK(sb.st_mode)) {
     if (ioctl(fd, BLKGETSIZE64, dest) < 0) {
