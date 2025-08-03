@@ -629,62 +629,62 @@ ext4fs_sb_block_group_count
 int
 ext4fs_sb_checksum_compute
 (const struct ext4fs_super_block *sb,
-                                uint32_t *dest);
+ uint32_t *dest);
 
 int
 ext4fs_sb_last_error_time
 (const struct ext4fs_super_block *sb,
-                            uint64_t *dest);
+ uint64_t *dest);
 
 int
 ext4fs_sb_block_size
 (const struct ext4fs_super_block *sb,
-                          uint32_t *dest);
+ uint32_t *dest);
 
 int
 ext4fs_sb_blocks_count
 (const struct ext4fs_super_block *sb,
-                            uint64_t *dest);
+ uint64_t *dest);
 
 int
 ext4fs_sb_check_time
 (const struct ext4fs_super_block *sb,
-                          uint64_t *dest);
+ uint64_t *dest);
 
 int
 ext4fs_sb_first_error_time
 (const struct ext4fs_super_block *sb,
-                                uint64_t *dest);
+ uint64_t *dest);
 
 int
 ext4fs_sb_free_blocks_count
 (const struct ext4fs_super_block *sb,
-                                 uint64_t *dest);
+ uint64_t *dest);
 
 int
 ext4fs_sb_inode_size
 (const struct ext4fs_super_block *sb,
-                          uint16_t *dest);
+ uint16_t *dest);
 
 int
 ext4fs_sb_mount_time
 (const struct ext4fs_super_block *sb,
-                          uint64_t *dest);
+ uint64_t *dest);
 
 int
 ext4fs_sb_newfs_time
 (const struct ext4fs_super_block *sb,
-                          uint64_t *dest);
+ uint64_t *dest);
 
 int
 ext4fs_sb_reserved_blocks_count
 (const struct ext4fs_super_block *sb,
-                                     uint64_t *dest);
+ uint64_t *dest);
 
 int
 ext4fs_sb_write_time
 (const struct ext4fs_super_block *sb,
-                          uint64_t *dest);
+ uint64_t *dest);
 
 int
 ext4fs_size
@@ -695,7 +695,7 @@ ext4fs_size
 struct ext4fs_super_block *
 ext4fs_super_block_read
 (struct ext4fs_super_block *sb,
-                         int fd);
+ int fd);
 
 int
 ext4fs_time_to_str
