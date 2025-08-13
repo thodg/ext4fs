@@ -11,4 +11,5 @@
  * THIS SOFTWARE.
  */
 
-#include <ufs/ext4fs.h>
+#include <ufs/ext4fs/ext4fs.h>
+
