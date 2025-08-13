@@ -23,28 +23,6 @@ fi
 
 echo "CC = ${CC}" >> ${CONFIGURE_MK}
 
-configure_sizeof_long() {
-    OUT_C=".configure_sizeof_long.c"
-    OUT=".configure_sizeof_long"
-    echo "// gen by configure" > ${OUT_C}
-    echo "#include <stdio.h>" >> ${OUT_C}
-    echo "int main (void) {" >> ${OUT_C}
-    echo "  printf(\"%lu\", sizeof(long));" >> ${OUT_C}
-    echo "  return 0;" >> ${OUT_C}
-    echo "}" >> ${OUT_C}
-    ${CC} ${CPPFLAGS} ${CFLAGS} ${OUT_C} -o ${OUT}
-    SIZEOF_LONG=$(./${OUT})
-    echo "#define CONFIGURE_SIZEOF_LONG ${SIZEOF_LONG}" >> ${CONFIGURE_H}
-    if [ "x${SIZEOF_LONG}" = "x4" ]; then
-        echo "#define CONFIGURE_FMT_INT64 \"%lld\"" >> ${CONFIGURE_H}
-        echo "#define CONFIGURE_FMT_UINT64 \"%llu\"" >> ${CONFIGURE_H}
-    elif [ "x${SIZEOF_LONG}" = "x8" ]; then
-        echo "#define CONFIGURE_FMT_INT64 \"%ld\"" >> ${CONFIGURE_H}
-        echo "#define CONFIGURE_FMT_UINT64 \"%lu\"" >> ${CONFIGURE_H}
-    fi
-    rm -f ${OUT} ${OUT_C}
-}
-
 update_configure_h() {
     echo "#endif // CONFIGURE_H" >> ${CONFIGURE_H}
     if [ -f configure.h ] && diff configure.h "${CONFIGURE_H}"; then
