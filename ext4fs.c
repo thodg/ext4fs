@@ -10,7 +10,6 @@
  * AUTHOR BE CONSIDERED LIABLE FOR THE USE AND PERFORMANCE OF
  * THIS SOFTWARE.
  */
-#include "configure.h"
 #define _DEFAULT_SOURCE 1
 
 #if defined(OpenBSD)
@@ -27,6 +26,7 @@
 #include <endian.h>
 #include <err.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -528,7 +528,7 @@ ext4fs_inode_256_read
   inode_offset = inode_table_block * block_size +
     inode_index * inode_size;
   if (lseek(fd, inode_offset, SEEK_SET) < 0) {
-    warn("ext4fs_inode_256_read: lseek " CONFIGURE_FMT_UINT64,
+    warn("ext4fs_inode_256_read: lseek %" PRIu64,
          inode_offset);
     return NULL;
   }
@@ -654,14 +654,14 @@ int ext4fs_inspect (const char *dev, int fd)
   if (ext4fs_size(dev, fd, &size) ||
       ! size)
     return -1;
-  printf("ext4fs_size: " CONFIGURE_FMT_UINT64 "\n", size);
+  printf("ext4fs_size: %" PRIu64 "\n", size);
   if (! ext4fs_super_block_read(&sb, fd))
     return -1;
   if (ext4fs_inspect_super_block(&sb))
     return -1;
   if (! (bgd_count = ext4fs_sb_block_group_count(&sb)))
     return -1;
-  printf("ext4fs_block_group_count: " CONFIGURE_FMT_UINT64 "\n",
+  printf("ext4fs_block_group_count: %" PRIu64 "\n",
          bgd_count);
   bgd = calloc(bgd_count, sizeof(struct ext4fs_block_group_descriptor));
   if (! bgd)
@@ -670,7 +670,7 @@ int ext4fs_inspect (const char *dev, int fd)
     return -1;
   i = 0;
   while (i < bgd_count) {
-    printf("# " CONFIGURE_FMT_UINT64 "\n", i);
+    printf("# %" PRIu64 "\n", i);
     if (ext4fs_inspect_block_group_descriptor(&sb, bgd + i, i)) {
       fprintf(stderr, "ext4fs_inspect:"
               " ext4fs_inspect_block_group_descriptor\n");
@@ -749,7 +749,7 @@ int ext4fs_inspect_inode_256 (const struct ext4fs_super_block *sb,
     return -1;
   printf("%%Ext4fs.Inode256{i_mode: (U16) %u,\t# %s\n"
          "                 i_uid: (U32) %u,\n"
-         "                 i_size: (U64) " CONFIGURE_FMT_UINT64 ",\n"
+         "                 i_size: (U64) %" PRIu64 ",\n"
          "                 i_atime: %%Time{tv_sec: %u,\t# %s\n"
          "                                tv_nsec: %u},\n"
          "                 i_ctime: %%Time{tv_sec: %u,\t# %s\n"
@@ -759,7 +759,7 @@ int ext4fs_inspect_inode_256 (const struct ext4fs_super_block *sb,
          "                 i_dtime: (U32) %u,\t# %s\n"
          "                 i_gid: (U32) %u,\n"
          "                 i_links_count: (U16) %u,\n"
-         "                 i_blocks: (U64) " CONFIGURE_FMT_UINT64 ",\n"
+         "                 i_blocks: (U64) %" PRIu64 ",\n"
          "                 i_flags: ",
          mode, mode_str,
          uid,
@@ -796,8 +796,7 @@ int ext4fs_inspect_inode_256 (const struct ext4fs_super_block *sb,
   }
   printf("                 },\n"
          "                 i_nfs_generation: (U32) %u,\n"
-         "                 i_extended_attributes: (U64) "
-         CONFIGURE_FMT_UINT64 ",\n"
+         "                 i_extended_attributes: (U64) %" PRIu64 ",\n"
          "                 i_fragment_address: (U32) %u,\n"
          "                 i_checksum: (U32) 0x%08X, # 0x%08X\n"
          "                 i_extra_isize: (U16) %u,\n"
@@ -828,7 +827,7 @@ int ext4fs_inspect_extent (const struct ext4fs_extent *extent,
     return -1;
   printf("%s%%Ext4fs.Extent{e_block: (U32) %u,\n"
          "%s               e_len: (U16) %u,\n"
-         "%s               e_start: (U64) " CONFIGURE_FMT_UINT64 "}",
+         "%s               e_start: (U64) %" PRIu64 "}",
          s, le32toh(extent->e_block),
          s, le16toh(extent->e_len),
          s, start);
@@ -971,14 +970,16 @@ ext4fs_inspect_block_group_descriptor
                                   &checksum_computed))
     return -1;
   checksum = le16toh(bgd->bgd_checksum);
-  printf("%%Ext4fs.BlockGroupDescriptor{bgd_block_bitmap_block: (U64) "
-         CONFIGURE_FMT_UINT64 ",\n"
-         "                             bgd_inode_bitmap_block: (U64) "
-         CONFIGURE_FMT_UINT64 ",\n"
-         "                             bgd_inode_table_block: (U64) "
-         CONFIGURE_FMT_UINT64 ",\n"
-         "                             bgd_free_blocks_count: (U32) %u,\n"
-         "                             bgd_free_inodes_count: (U32) %u,\n"
+  printf("%%Ext4fs.BlockGroupDescriptor{bgd_block_bitmap_block: (U64) %"
+         PRIu64 ",\n"
+         "                             bgd_inode_bitmap_block: (U64) %"
+         PRIu64 ",\n"
+         "                             bgd_inode_table_block: (U64) %"
+         PRIu64 ",\n"
+         "                             bgd_free_blocks_count: (U32) "
+         "%u,\n"
+         "                             bgd_free_inodes_count: (U32) "
+         "%u,\n"
          "                             bgd_used_dirs_count: (U32) %u,\n"
          "                             bgd_flags: ",
          block_bitmap_block,
@@ -989,8 +990,8 @@ ext4fs_inspect_block_group_descriptor
          used_dirs_count);
   ext4fs_inspect_flag_names(bgd->bgd_flags, ext4fs_bgd_flag_names);
   printf(",\n"
-         "                             bgd_exclude_bitmap_block: (U64) "
-         CONFIGURE_FMT_UINT64 ",\n"
+         "                             bgd_exclude_bitmap_block: (U64) %"
+         PRIu64 ",\n"
          "                             bgd_block_bitmap_checksum: "
          "(U32) 0x%08X,\n"
          "                             bgd_inode_bitmap_checksum: "
@@ -1086,12 +1087,11 @@ int ext4fs_inspect_super_block (const struct ext4fs_super_block *sb)
   strlcpy(mount_opts, sb->sb_mount_opts,
           sizeof(mount_opts));
   printf("%%Ext4fs.SuperBlock{sb_inodes_count: (U32) %u,\n"
-         "                   sb_blocks_count: (U64) "
-         CONFIGURE_FMT_UINT64 ",\n"
-         "                   sb_reserved_blocks_count: (U64) "
-         CONFIGURE_FMT_UINT64 ",\n"
-         "                   sb_free_blocks_count: (U64) "
-         CONFIGURE_FMT_UINT64 ",\n"
+         "                   sb_blocks_count: (U64) %" PRIu64 ",\n"
+         "                   sb_reserved_blocks_count: (U64) %"
+         PRIu64 ",\n"
+         "                   sb_free_blocks_count: (U64) %"
+         PRIu64 ",\n"
          "                   sb_free_inodes_count: (U32) %u,\n"
          "                   sb_first_data_block: (U32) %u,\n"
          "                   sb_log_block_size: (U32) %u,  \t# %u\n"
@@ -1099,10 +1099,10 @@ int ext4fs_inspect_super_block (const struct ext4fs_super_block *sb)
          "                   sb_blocks_per_group: (U32) %u,\n"
          "                   sb_clusters_per_group: (U32) %u,\n"
          "                   sb_inodes_per_group: (U32) %u,\n"
-         "                   sb_mount_time: (U64) "
-         CONFIGURE_FMT_UINT64 ",\t# %s\n"
-         "                   sb_write_time: (U64) "
-         CONFIGURE_FMT_UINT64 ",\t# %s\n"
+         "                   sb_mount_time: (U64) %"
+         PRIu64 ",\t# %s\n"
+         "                   sb_write_time: (U64) %"
+         PRIu64 ",\t# %s\n"
          "                   sb_mount_count: (U16) %u,\n"
          "                   sb_max_mount_count: (S16) %d,\n"
          "                   sb_magic: (U16) 0x%04X,\t\t# %u\n"
@@ -1129,8 +1129,7 @@ int ext4fs_inspect_super_block (const struct ext4fs_super_block *sb)
   ext4fs_inspect_errors(le16toh(sb->sb_errors));
   printf(",\n"
          "                   sb_revision_level_minor: (U16) %u,\n"
-         "                   sb_check_time: (U64) "
-         CONFIGURE_FMT_UINT64 ",\t# %s\n"
+         "                   sb_check_time: (U64) %" PRIu64 ",\t# %s\n"
          "                   sb_check_interval: (U32) %u,\n"
          "                   sb_creator_os: (U32) %u,\t\t# ",
          le32toh(sb->sb_revision_level_minor),
@@ -1198,8 +1197,7 @@ int ext4fs_inspect_super_block (const struct ext4fs_super_block *sb)
                              ext4fs_mount_names);
   printf(",\n"
          "                   sb_first_meta_block_group: (U32) %u,\n"
-         "                   sb_newfs_time: (U64) "
-         CONFIGURE_FMT_UINT64 ",\t# %s\n"
+         "                   sb_newfs_time: (U64) %" PRIu64 ",\t# %s\n"
          "                   sb_jnl_blocks: (U32) {0x%08X, 0x%08X,\n"
          "                                         0x%08X, 0x%08X,\n"
          "                                         0x%08X, 0x%08X,\n"
@@ -1241,22 +1239,22 @@ int ext4fs_inspect_super_block (const struct ext4fs_super_block *sb)
   ext4fs_inspect_flag_names(le16toh(sb->sb_checksum_type),
                             ext4fs_checksum_type_names);
   printf(",\n"
-         "                   sb_kilobytes_written: (U64) "
-         CONFIGURE_FMT_UINT64 ",\n"
+         "                   sb_kilobytes_written: (U64) %"
+         PRIu64 ",\n"
          "                   sb_error_count: (U32) %u,\n"
-         "                   sb_first_error_time: (U64) "
-         CONFIGURE_FMT_UINT64 ",\t# %s\n"
+         "                   sb_first_error_time: (U64) %"
+         PRIu64 ",\t# %s\n"
          "                   sb_first_error_inode: (U32) %u,\n"
-         "                   sb_first_error_block: (U64) "
-         CONFIGURE_FMT_UINT64 ",\n"
+         "                   sb_first_error_block: (U64) %"
+         PRIu64 ",\n"
          "                   sb_first_error_function: \"%s\",\n"
          "                   sb_first_error_line: (U32) %u,\n"
-         "                   sb_last_error_time: (U64) "
-         CONFIGURE_FMT_UINT64 ",\t# %s\n"
+         "                   sb_last_error_time: (U64) %"
+         PRIu64 ",\t# %s\n"
          "                   sb_last_error_inode: (U32) %u,\n"
          "                   sb_last_error_line: (U32) %u,\n"
-         "                   sb_last_error_block: (U64) "
-         CONFIGURE_FMT_UINT64 ",\n"
+         "                   sb_last_error_block: (U64) %"
+         PRIu64 ",\n"
          "                   sb_last_error_function: \"%s\",\n"
          "                   sb_mount_opts: \"%s\",\n"
          "                   sb_user_quota_inode: (U32) %u,\n"
