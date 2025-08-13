@@ -1463,12 +1463,12 @@ int ext4fs_size (const char *dev, int fd, uint64_t *dest)
   off_t offset;
   struct stat sb = {0};
   if (fstat(fd, &sb)) {
-    warn("%s: fstat", dev);
+    warn("ext4fs_size: %s: fstat", dev);
     return -1;
   }
   if (S_ISREG(sb.st_mode)) {
     if ((offset = lseek(fd, 0, SEEK_END)) == -1) {
-      warn("%s: lseek SEEK_END", dev);
+      warn("ext4fs_size: %s: lseek SEEK_END", dev);
       return -1;
     }
     *dest = offset;
@@ -1508,13 +1508,14 @@ int ext4fs_size (const char *dev, int fd, uint64_t *dest)
 #else
   if (S_ISBLK(sb.st_mode)) {
     if (ioctl(fd, BLKGETSIZE64, dest) < 0) {
-      warn("%s: ioctl BLKGETSIZE64", dev);
+      warn("ext4fs_size: %s: ioctl BLKGETSIZE64", dev);
       return -1;
     }
     return 0;
   }
 #endif
-  return 0;
+  warnx("ext4fs_size: %s: unsupported file type", dev);
+  return -1;
 }
 
 struct ext4fs_super_block *
