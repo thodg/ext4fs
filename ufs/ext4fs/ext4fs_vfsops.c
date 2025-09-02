@@ -18,7 +18,7 @@
 #include <sys/vnode.h>
 //#include <sys/socket.h>
 #include <sys/mount.h>
-//#include <sys/buf.h>
+#include <sys/buf.h>
 #include <sys/disk.h>
 //#include <sys/mbuf.h>
 #include <sys/fcntl.h>
@@ -26,8 +26,9 @@
 //#include <sys/ioctl.h>
 #include <sys/errno.h>
 #include <sys/malloc.h>
-//#include <sys/pool.h>
-//#include <sys/lock.h>
+#include <sys/pool.h>
+#include <sys/rwlock.h>
+#include <sys/stat.h>
 #include <sys/dkio.h>
 #include <sys/specdev.h>
 
@@ -38,18 +39,21 @@
 #include <ufs/ufs/ufs_extern.h>
 
 #include <ufs/ext4fs/ext4fs.h>
+#include <ufs/ext4fs/ext4fs_extern.h>
 
-int
-ext4fs_mountfs(struct vnode *, struct mount *, struct proc *);
+struct pool ext4fs_inode_pool;
+struct pool ext4fs_dinode_pool;
 
-int
-ext4fs_sbcheck(struct ext4fs *, int);
+#define PRINTF_FEATURES(mask, features)				\
+	for (i = 0; i < nitems(features); i++)			\
+		if ((mask) & (features)[i].f_mask)		\
+			printf("%s ", (features)[i].f_name)
 
-void
-ext4fs_sbload(struct ext4fs *, struct m_ext4fs *);
-
-int
-ext4fs_sbfill(struct vnode *, struct m_ext4fs *);
+int	ext4fs_block_group_has_super_block(int);
+int	ext4fs_mountfs(struct vnode *, struct mount *, struct proc *);
+int	ext4fs_sbcheck(struct ext4fs *, int);
+void	ext4fs_sbload(struct ext4fs *, struct m_ext4fs *);
+int	ext4fs_sbfill(struct vnode *, struct m_ext4fs *);
 
 const struct vfsops ext4fs_vfsops = {
 	.vfs_mount	= ext4fs_mount,
@@ -67,83 +71,21 @@ const struct vfsops ext4fs_vfsops = {
 	.vfs_checkexp	= ufs_check_export,
 };
 
-#define PRINTF_FEATURES(mask, features)				\
-	for (i = 0; i < nitems(features); i++)			\
-		if ((mask) & (features)[i].f_mask)		\
-			printf("%s ", (features)[i].f_name)
+struct pool ext4fs_inode_pool;
 
 int
-ext4fs_sbcheck(struct ext4fs *sble, int ronly)
+ext4fs_block_group_has_super_block(int group)
 {
-	u_int32_t mask, tmp;
-	int i;
+	int a3, a5, a7;
 
-	tmp = letoh16(sble->sb_magic);
-	if (tmp != EXT4FS_MAGIC) {
-		printf("ext2fs: wrong magic number 0x%x\n", tmp);
-		return (EIO);		/* XXX needs translation */
-	}
-
-	tmp = letoh32(sble->sb_log_block_size);
-	if (tmp > 2) {
-		/* skewed log(block size): 1024 -> 0 | 2048 -> 1 | 4096 -> 2 */
-		tmp += 10;
-		printf("ext2fs: wrong log2(block size) %d\n", tmp);
-		return (EIO);	   /* XXX needs translation */
-	}
-
-	if (sble->sb_blocks_per_group == 0) {
-		printf("ext2fs: zero blocks per group\n");
-		return (EIO);
-	}
-
-	tmp = letoh32(sble->sb_revision_level);
-	if (tmp != EXT4FS_REV_DYNAMIC) {
-		printf("ext2fs: wrong revision number 0x%x\n", tmp);
-		return (EIO);		/* XXX needs translation */
-	}
-	/*
-	else if (tmp == E2FS_REV0)
-		return (0);
-	*/
-
-	tmp = letoh32(sble->sb_first_non_reserved_inode);
-	if (tmp != EXT4FS_INODE_FIRST) {
-		printf("ext4fs: first inode at 0x%x\n", tmp);
-		return (EINVAL);      /* XXX needs translation */
-	}
-
-	tmp = letoh32(sble->sb_feature_incompat);
-	mask = tmp & ~EXT4FS_FEATURE_INCOMPAT_SUPPORTED;
-	if (mask) {
-		printf("ext4fs: unsupported incompat features: ");
-		PRINTF_FEATURES(mask, ext4fs_feature_incompat);
-		printf("\n");
-		return (EINVAL);      /* XXX needs translation */
-	}
-
-	if (!ronly && (tmp & EXT4FS_FEATURE_RO_COMPAT_SUPPORTED)) {
-		printf("ext4fs: only read-only support right now\n");
-		return (EROFS);      /* XXX needs translation */
-	}
-
-	if (tmp & EXT4FS_FEATURE_INCOMPAT_RECOVER) {
-		printf("ext4fs: your file system says it needs"
-		       " recovery\n");
-		if (!ronly)
-			return (EROFS);	/* XXX needs translation */
-	}
-
-	tmp = letoh32(sble->sb_feature_ro_compat) &
-		~EXT4FS_FEATURE_RO_COMPAT_SUPPORTED;
-	if (!ronly && tmp) {
-		printf("ext4fs: unsupported R/O compat features: ");
-		PRINTF_FEATURES(tmp, ext4fs_feature_ro_compat);
-		printf("\n");
-		return (EROFS);      /* XXX needs translation */
-	}
-
-	return (0);
+	if (group == 0 || group == 1)
+		return 1;
+	for (a3 = 3, a5 = 5, a7 = 7;
+	    a3 <= group || a5 <= group || a7 <= group;
+	    a3 *= 3, a5 *= 5, a7 *= 7)
+		if (group == a3 || group == a5 || group == a7)
+			return 1;
+	return 0;
 }
 
 int
@@ -156,10 +98,43 @@ ext4fs_fhtovp(struct mount *mp, struct fid *fhp, struct vnode **vpp)
 	return (EOPNOTSUPP);
 }
 
+/*
+ * Flush out all the files in a filesystem.
+ */
+int
+ext4fs_flushfiles(struct mount *mp, int flags, struct proc *p)
+{
+	struct ufsmount *ump;
+	int error;
+
+	ump = VFSTOUFS(mp);
+	/*
+	 * Flush all the files.
+	 */
+	if ((error = vflush(mp, NULL, flags)) != 0)
+		return (error);
+	/*
+	 * Flush filesystem metadata.
+	 */
+	vn_lock(ump->um_devvp, LK_EXCLUSIVE | LK_RETRY);
+	error = VOP_FSYNC(ump->um_devvp, p->p_ucred, MNT_WAIT, p);
+	VOP_UNLOCK(ump->um_devvp);
+	return (error);
+}
+
 int
 ext4fs_init(struct vfsconf *vfsp)
 {
+	int result;
 	(void)vfsp;
+	pool_init(&ext4fs_inode_pool, sizeof(struct inode), 0,
+		  IPL_NONE, PR_WAITOK, "ext4inopl", NULL);
+	pool_init(&ext4fs_dinode_pool, sizeof(struct ext4fs_dinode_256), 0,
+		  IPL_NONE, PR_WAITOK, "ext4dinopl", NULL);
+	if ((result = ufs_init(vfsp))) {
+		printf("ext4fs_init: ufs_init: %d\n", result);
+		return result;
+	}
 	printf("ext4fs_init: OK\n");
 	return (0);
 }
@@ -208,6 +183,11 @@ ext4fs_mount(struct mount *mp, const char *path, void *data,
 		goto error_devvp;
 	ump = VFSTOUFS(mp);
 	mfs = ump->um_e4fs;
+
+	strlcpy(mp->mnt_stat.f_mntfromname, fname,
+		sizeof(mp->mnt_stat.f_mntfromname));
+	strlcpy(mp->mnt_stat.f_mntonname, path,
+		sizeof(mp->mnt_stat.f_mntonname));
 
 	goto success;
 
@@ -309,7 +289,7 @@ ext4fs_mountfs(struct vnode *devvp, struct mount *mp, struct proc *p)
 	ump->um_dev = dev;
 	ump->um_devvp = devvp;
 	ump->um_nindir = EXT4FS_NINDIR(mfs);
-	ump->um_bptrtodb = mfs->m_fsbtodb;
+	ump->um_bptrtodb = mfs->m_fs_block_to_disk_block;
 	ump->um_seqinc = 1; /* no frags */
 	ump->um_maxsymlinklen = EXT4FS_SYMLINK_LEN_MAX;
 	devvp->v_specmountpoint = mp;
@@ -331,76 +311,111 @@ out:
 }
 
 int
-ext4fs_sbfill(struct vnode *devvp, struct m_ext4fs *mfs)
+ext4fs_sbcheck(struct ext4fs *sble, int ronly)
 {
-	printf("ext4fs_sbfill: OK");
+	u_int32_t mask, tmp;
+	int i;
+
+	tmp = letoh16(sble->sb_magic);
+	if (tmp != EXT4FS_MAGIC) {
+		printf("ext2fs: wrong magic number 0x%x\n", tmp);
+		return (EIO);		/* XXX needs translation */
+	}
+
+	tmp = letoh32(sble->sb_log_block_size);
+	if (tmp > 2) {
+		/* skewed log(block size): 1024 -> 0 | 2048 -> 1 | 4096 -> 2 */
+		tmp += 10;
+		printf("ext2fs: wrong log2(block size) %d\n", tmp);
+		return (EIO);	   /* XXX needs translation */
+	}
+
+	if (sble->sb_blocks_per_group == 0) {
+		printf("ext2fs: zero blocks per group\n");
+		return (EIO);
+	}
+
+	tmp = letoh32(sble->sb_revision_level);
+	if (tmp != EXT4FS_REV_DYNAMIC) {
+		printf("ext2fs: wrong revision number 0x%x\n", tmp);
+		return (EIO);		/* XXX needs translation */
+	}
+
+	tmp = letoh16(sble->sb_inode_size);
+	if (tmp != 256) {
+		printf("ext4fs: unsupported inode size: %d\n", tmp);
+		return (EINVAL);
+	}
+
+	tmp = letoh32(sble->sb_first_non_reserved_inode);
+	if (tmp != EXT4FS_INODE_FIRST) {
+		printf("ext4fs: first inode at 0x%x\n", tmp);
+		return (EINVAL);      /* XXX needs translation */
+	}
+
+	tmp = letoh32(sble->sb_block_group_descriptor_size);
+	if (tmp != sizeof(struct ext4fs_block_group_descriptor)) {
+		printf("ext4fs: block group descriptor size is 0x%x\n",
+		       tmp);
+		return (EINVAL);
+	}
+
+	tmp = letoh32(sble->sb_feature_incompat);
+	mask = tmp & ~EXT4FS_FEATURE_INCOMPAT_SUPPORTED;
+	if (mask) {
+		printf("ext4fs: unsupported incompat features: ");
+		PRINTF_FEATURES(mask, ext4fs_feature_incompat);
+		printf("\n");
+		return (EINVAL);      /* XXX needs translation */
+	}
+
+	if (!ronly && (tmp & EXT4FS_FEATURE_RO_COMPAT_SUPPORTED)) {
+		printf("ext4fs: only read-only support right now\n");
+		return (EROFS);      /* XXX needs translation */
+	}
+
+	if (tmp & EXT4FS_FEATURE_INCOMPAT_RECOVER) {
+		printf("ext4fs: your file system says it needs"
+		       " recovery\n");
+		if (!ronly)
+			return (EROFS);	/* XXX needs translation */
+	}
+
+	tmp = letoh32(sble->sb_feature_ro_compat) &
+		~EXT4FS_FEATURE_RO_COMPAT_SUPPORTED;
+	if (!ronly && tmp) {
+		printf("ext4fs: unsupported R/O compat features: ");
+		PRINTF_FEATURES(tmp, ext4fs_feature_ro_compat);
+		printf("\n");
+		return (EROFS);      /* XXX needs translation */
+	}
+
 	return (0);
 }
 
 int
-ext4fs_statfs(struct mount *mp, struct statfs *sbp, struct proc *p)
+ext4fs_sbfill(struct vnode *devvp, struct m_ext4fs *mfs)
 {
-	(void)mp;
-	(void)sbp;
-	(void)p;
-	printf("ext4fs_statfs: not implemented\n");
-	return (EOPNOTSUPP);
-}
+	(void)devvp;
 
-int
-ext4fs_sync(struct mount *mp, int waitfor, int stall, struct ucred *cred, struct proc *p)
-{
-	(void)mp;
-	(void)waitfor;
-	(void)stall;
-	(void)cred;
-	(void)p;
-	printf("ext4fs_sync: not implemented\n");
-	return (EOPNOTSUPP);
-}
+	mfs->m_block_group_count = howmany(mfs->m_blocks_count -
+					   mfs->m_first_data_block,
+					   mfs->m_blocks_per_group);
 
-int
-ext4fs_sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp,
-    void *newp, size_t newlen, struct proc *p)
-{
-	(void)name;
-	(void)namelen;
-	(void)oldp;
-	(void)oldlenp;
-	(void)newp;
-	(void)newlen;
-	(void)p;
-	printf("ext4fs_sysctl: not implemented\n");
-	return (EOPNOTSUPP);
-}
+	mfs->m_block_size_shift = EXT4FS_LOG_MIN_BLOCK_SIZE +
+		mfs->m_log_block_size;
+	mfs->m_block_size = 1 << mfs->m_block_size_shift;
+	mfs->m_block_group_descriptor_blocks_count =
+		howmany(mfs->m_block_group_count,
+			mfs->m_block_size /
+			sizeof(struct ext4fs_block_group_descriptor));
+	mfs->m_fs_block_to_disk_block = mfs->m_log_block_size + 1;
+	mfs->m_inodes_per_block = mfs->m_block_size / mfs->m_inode_size;
+	mfs->m_inode_table_blocks_per_group = mfs->m_inodes_per_group /
+		mfs->m_inodes_per_block;
 
-int
-ext4fs_unmount(struct mount *mp, int mntflags, struct proc *p)
-{
-	(void)mp;
-	(void)mntflags;
-	(void)p;
-	printf("ext4fs_unmount: not implemented\n");
-	return (EOPNOTSUPP);
-}
-
-int
-ext4fs_vget(struct mount *mp, ino_t ino, struct vnode **vpp)
-{
-	(void)mp;
-	(void)ino;
-	(void)vpp;
-	printf("ext4fs_vget: not implemented\n");
-	return (EOPNOTSUPP);
-}
-
-int
-ext4fs_vptofh(struct vnode *vp, struct fid *fhp)
-{
-	(void)vp;
-	(void)fhp;
-	printf("ext4fs_vptofh: not implemented\n");
-	return (EOPNOTSUPP);
+	printf("ext4fs_sbfill: OK\n");
+	return (0);
 }
 
 void
@@ -498,4 +513,244 @@ ext4fs_sbload(struct ext4fs *sble, struct m_ext4fs *dest)
 		dest->m_last_error_time |= (u_int64_t)
 			letoh32(sble->sb_last_error_time_hi) << 32;
 	}
+}
+
+int
+ext4fs_statfs(struct mount *mp, struct statfs *sbp, struct proc *p)
+{
+	struct ufsmount *ump;
+	struct m_ext4fs *mfs;
+	const u_int32_t overhead_per_group_block_bitmap = 1;
+	const u_int32_t overhead_per_group_inode_bitmap = 1;
+	u_int32_t overhead, overhead_per_group;
+	int ngroups;
+
+	(void)p;
+	ump = VFSTOUFS(mp);
+	mfs = ump->um_e4fs;
+
+	overhead_per_group = overhead_per_group_block_bitmap +
+		overhead_per_group_inode_bitmap +
+		mfs->m_inode_table_blocks_per_group;
+	overhead = mfs->m_first_data_block +
+		mfs->m_block_group_count * overhead_per_group;
+	if (mfs->m_feature_ro_compat &
+	    EXT4FS_FEATURE_RO_COMPAT_SPARSE_SUPER) {
+		int i;
+		for (i = 0, ngroups = 0; i < mfs->m_block_group_count; i++) {
+			if (ext4fs_block_group_has_super_block(i))
+				ngroups++;
+		}
+	} else {
+		ngroups = mfs->m_block_group_count;
+	}
+	overhead += ngroups *
+		(1 + mfs->m_block_group_descriptor_blocks_count);
+
+	sbp->f_bsize = mfs->m_block_size;
+	sbp->f_iosize = mfs->m_block_size;
+	sbp->f_blocks = mfs->m_blocks_count - overhead;
+	sbp->f_bfree = mfs->m_free_blocks_count;
+	sbp->f_bavail = sbp->f_bfree - mfs->m_reserved_blocks_count;
+	sbp->f_files = mfs->m_inodes_count;
+	sbp->f_favail = sbp->f_ffree = mfs->m_free_inodes_count;
+	copy_statfs_info(sbp, mp);
+
+	return (0);
+}
+
+int
+ext4fs_sync(struct mount *mp, int waitfor, int stall, struct ucred *cred, struct proc *p)
+{
+	(void)mp;
+	(void)waitfor;
+	(void)stall;
+	(void)cred;
+	(void)p;
+	printf("ext4fs_sync: not implemented\n");
+	return (EOPNOTSUPP);
+}
+
+int
+ext4fs_sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp,
+    void *newp, size_t newlen, struct proc *p)
+{
+	(void)name;
+	(void)namelen;
+	(void)oldp;
+	(void)oldlenp;
+	(void)newp;
+	(void)newlen;
+	(void)p;
+	printf("ext4fs_sysctl: not implemented\n");
+	return (EOPNOTSUPP);
+}
+
+int
+ext4fs_unmount(struct mount *mp, int mntflags, struct proc *p)
+{
+	struct ufsmount *ump;
+	struct m_ext4fs *mfs;
+	int error, flags;
+
+	flags = 0;
+	if (mntflags & MNT_FORCE)
+		flags |= FORCECLOSE;
+	if ((error = ext4fs_flushfiles(mp, flags, p)) != 0)
+		return (error);
+	ump = VFSTOUFS(mp);
+	mfs = ump->um_e4fs;
+
+	if (!mfs->m_read_only && mfs->m_fs_was_modified) {
+		mfs->m_state = EXT4FS_STATE_VALID;
+	}
+
+	if (ump->um_devvp->v_type != VBAD)
+		ump->um_devvp->v_specmountpoint = NULL;
+	vn_lock(ump->um_devvp, LK_EXCLUSIVE | LK_RETRY);
+	(void)VOP_CLOSE(ump->um_devvp, mfs->m_read_only ? FREAD :
+			FREAD|FWRITE, NOCRED, p);
+	vput(ump->um_devvp);
+	free(mfs, M_UFSMNT, sizeof *mfs);
+	free(ump, M_UFSMNT, sizeof *ump);
+	mp->mnt_data = NULL;
+	mp->mnt_flag &= ~MNT_LOCAL;
+	return (0);
+}
+
+int
+ext4fs_vget(struct mount *mp, ino_t ino, struct vnode **vpp)
+{
+	struct m_ext4fs *fs;
+	struct inode *ip;
+	struct ufsmount *ump;
+	struct buf *bp;
+	struct vnode *vp;
+	dev_t dev;
+	int error;
+
+	if (ino > (ufsino_t)-1)
+		panic("ext4fs_vget: alien ino_t %llu",
+		    (unsigned long long)ino);
+
+	ump = VFSTOUFS(mp);
+	dev = ump->um_dev;
+	fs = ump->um_e4fs;
+
+ retry:
+	if ((*vpp = ufs_ihashget(dev, ino)) != NULL)
+		return (0);
+
+	/* Allocate a new vnode/inode. */
+	if ((error = getnewvnode(VT_EXT4FS, mp, &ext4fs_vops, &vp)) != 0) {
+		*vpp = NULL;
+		return (error);
+	}
+
+	ip = pool_get(&ext4fs_inode_pool, PR_WAITOK|PR_ZERO);
+	rrw_init_flags(&ip->i_lock, "inode", RWL_DUPOK | RWL_IS_VNODE);
+	vp->v_data = ip;
+	ip->i_vnode = vp;
+	ip->i_ump = ump;
+	ip->i_e4fs = fs;
+	ip->i_dev = dev;
+	ip->i_number = ino;
+
+	/*
+	 * Put it onto its hash chain and lock it so that other requests for
+	 * this inode will block if they arrive while we are sleeping waiting
+	 * for old data structures to be purged or for the contents of the
+	 * disk portion of this inode to be read.
+	 */
+	error = ufs_ihashins(ip);
+
+	if (error) {
+		vrele(vp);
+
+		if (error == EEXIST)
+			goto retry;
+
+		return (error);
+	}
+
+	/* Calculate inode location on disk */
+	u_int32_t inode_group = (ino - 1) / fs->m_inodes_per_group;
+	u_int32_t inode_index = (ino - 1) % fs->m_inodes_per_group;
+	u_int32_t inode_table_block = inode_group * fs->m_inode_table_blocks_per_group;
+	u_int32_t block_in_table = inode_index / fs->m_inodes_per_block;
+	u_int32_t offset_in_block = (inode_index % fs->m_inodes_per_block) * fs->m_inode_size;
+	
+	/* Read the block containing this inode */
+	daddr_t disk_block = (inode_table_block + block_in_table) << fs->m_fs_block_to_disk_block;
+	error = bread(ump->um_devvp, disk_block, fs->m_block_size, &bp);
+	if (error) {
+		/*
+		 * The inode does not contain anything useful, so it would
+		 * be misleading to leave it on its hash chain. With mode
+		 * still zero, it will be unlinked and returned to the free
+		 * list by vput().
+		 */
+		vput(vp);
+		brelse(bp);
+		*vpp = NULL;
+		return (error);
+	}
+
+	/* Get pointer to the inode within the block */
+	struct ext4fs_dinode *dp = (struct ext4fs_dinode *)((char *)bp->b_data + offset_in_block);
+	
+	/* Allocate space for on-disk inode and copy it */
+	ip->i_e4din = pool_get(&ext4fs_dinode_pool, PR_WAITOK);
+	memcpy(ip->i_e4din, dp, sizeof(struct ext4fs_dinode_256));
+	brelse(bp);
+
+	/* Set vnode type based on inode mode */
+	u_int16_t mode = letoh16(ip->i_e4din->dinode.i_mode);
+	switch (mode & S_IFMT) {
+	case S_IFDIR:
+		vp->v_type = VDIR;
+		break;
+	case S_IFREG:
+		vp->v_type = VREG;
+		break;
+	case S_IFLNK:
+		vp->v_type = VLNK;
+		break;
+	case S_IFBLK:
+		vp->v_type = VBLK;
+		break;
+	case S_IFCHR:
+		vp->v_type = VCHR;
+		break;
+	case S_IFIFO:
+		vp->v_type = VFIFO;
+		break;
+	case S_IFSOCK:
+		vp->v_type = VSOCK;
+		break;
+	default:
+		vp->v_type = VNON;
+		break;
+	}
+
+	/* Set effective link count */
+	ip->i_effnlink = letoh16(ip->i_e4din->dinode.i_links_count);
+	
+	/* If the inode was deleted, reset all fields */
+	if (letoh32(ip->i_e4din->dinode.i_dtime) != 0) {
+		vp->v_type = VNON;
+		ip->i_effnlink = 0;
+	}
+	
+	*vpp = vp;
+	return (0);
+}
+
+int
+ext4fs_vptofh(struct vnode *vp, struct fid *fhp)
+{
+	(void)vp;
+	(void)fhp;
+	printf("ext4fs_vptofh: not implemented\n");
+	return (EOPNOTSUPP);
 }
